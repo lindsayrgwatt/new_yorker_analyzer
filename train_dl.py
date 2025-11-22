@@ -7,6 +7,8 @@ from torchvision import transforms, models
 from dataset import MagazineDataset
 from tqdm import tqdm
 import os
+import glob
+from sklearn.model_selection import train_test_split
 
 import logging
 
@@ -55,27 +57,23 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
 
     # Dataset
     logger.info(f"Loading dataset from {data_dir}...")
-    # We need separate datasets for train/val to apply different transforms
-    # But MagazineDataset loads everything at once. 
-    # For simplicity, we'll apply the train_transform to the dataset, 
-    # and accept that validation set also gets augmented (which makes val metric harder/more conservative).
-    # Ideally, we'd split the file list first, but that requires refactoring dataset.py.
-    # Given the small dataset, conservative validation is okay.
-    full_dataset = MagazineDataset(data_dir, transform=train_transform)
     
-    if len(full_dataset) == 0:
+    # Find all PDF files
+    all_pdf_files = glob.glob(os.path.join(data_dir, "training_data_*.pdf"))
+    if not all_pdf_files:
         logger.error("No data found. Check your directory.")
         return
-
-    # Split
-    train_size = int(0.8 * len(full_dataset))
-    val_size = len(full_dataset) - train_size
-    train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
+        
+    # Split by FILE, not by page. This prevents data leakage (pages from same doc in both sets)
+    # and allows us to apply different transforms.
+    train_files, val_files = train_test_split(all_pdf_files, test_size=0.2, random_state=42)
     
-    # Hack: Override transform for validation dataset if possible
-    # random_split returns a Subset, which accesses the underlying dataset.
-    # We can't easily change the transform for just the subset without refactoring.
-    # Proceeding with augmented validation for now.
+    logger.info(f"Training files: {len(train_files)}")
+    logger.info(f"Validation files: {len(val_files)}")
+
+    # Create separate datasets
+    train_dataset = MagazineDataset(data_dir, pdf_files=train_files, transform=train_transform)
+    val_dataset = MagazineDataset(data_dir, pdf_files=val_files, transform=val_transform)
     
     logger.info(f"Training samples: {len(train_dataset)}")
     logger.info(f"Validation samples: {len(val_dataset)}")

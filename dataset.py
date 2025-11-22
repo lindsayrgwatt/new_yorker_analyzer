@@ -12,14 +12,15 @@ import numpy as np
 import logging
 
 class MagazineDataset(Dataset):
-    def __init__(self, data_dir, transform=None):
+    def __init__(self, data_dir, pdf_files=None, transform=None):
         self.data_dir = data_dir
         self.transform = transform
         self.samples = []
         self.logger = logging.getLogger(__name__)
         
-        # Find all PDFs
-        pdf_files = glob.glob(os.path.join(data_dir, "training_data_*.pdf"))
+        # Find all PDFs if not provided
+        if pdf_files is None:
+            pdf_files = glob.glob(os.path.join(data_dir, "training_data_*.pdf"))
         
         for pdf_path in pdf_files:
             basename = os.path.basename(pdf_path)
