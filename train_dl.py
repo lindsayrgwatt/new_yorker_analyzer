@@ -38,10 +38,10 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
         logger.info("Using CPU. Warning: Training will be slow.")
 
     # Transforms
-    # Resize to (Height, Width) = (512, 352) to maintain aspect ratio ~0.7
+    # Resize to (Height, Width) = (512, 128) for single column
     # Add Data Augmentation for Training
     train_transform = transforms.Compose([
-        transforms.Resize((512, 352)),
+        transforms.Resize((512, 128)),
         transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
         transforms.RandomAffine(degrees=5, shear=5, scale=(0.95, 1.05)),
         transforms.ToTensor(),
@@ -50,7 +50,7 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
 
     # Validation transform (No augmentation)
     val_transform = transforms.Compose([
-        transforms.Resize((512, 352)),
+        transforms.Resize((512, 128)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
@@ -75,8 +75,8 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
     train_dataset = MagazineDataset(data_dir, pdf_files=train_files, transform=train_transform)
     val_dataset = MagazineDataset(data_dir, pdf_files=val_files, transform=val_transform)
     
-    logger.info(f"Training samples: {len(train_dataset)}")
-    logger.info(f"Validation samples: {len(val_dataset)}")
+    logger.info(f"Training samples (columns): {len(train_dataset)}")
+    logger.info(f"Validation samples (columns): {len(val_dataset)}")
 
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
@@ -85,21 +85,24 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
     logger.info("Initializing ResNet18...")
     model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     
-    # Freeze all layers
-    for param in model.parameters():
-        param.requires_grad = False
+    # Freeze early layers, unfreeze later ones for fine-tuning
+    for name, param in model.named_parameters():
+        if "layer4" in name or "fc" in name:
+            param.requires_grad = True
+        else:
+            param.requires_grad = False
     
-    # Modify final layer for 3 classes (Col1, Col2, Col3)
-    # This creates a new layer, which by default has requires_grad=True
+    # Modify final layer for 1 class (Binary: Ad vs Text)
     num_ftrs = model.fc.in_features
-    model.fc = nn.Linear(num_ftrs, 3)
+    model.fc = nn.Linear(num_ftrs, 1)
     
     model = model.to(device)
 
     # Loss and Optimizer
     criterion = nn.BCEWithLogitsLoss()
-    # Only optimize parameters that require gradients (the final layer)
-    optimizer = optim.Adam(model.fc.parameters(), lr=0.001)
+    # Optimize all trainable parameters (layer4 + fc)
+    # Use a lower learning rate for fine-tuning
+    optimizer = optim.Adam(filter(lambda p: p.requires_grad, model.parameters()), lr=0.0001)
 
     # Training Loop
     best_val_loss = float('inf')
@@ -111,7 +114,7 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
         pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{num_epochs}")
         for images, labels in pbar:
             images = images.to(device)
-            labels = labels.to(device)
+            labels = labels.to(device).unsqueeze(1) # Match shape [B, 1]
             
             optimizer.zero_grad()
             outputs = model(images)
@@ -133,14 +136,14 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
         with torch.no_grad():
             for images, labels in val_loader:
                 images = images.to(device)
-                labels = labels.to(device)
+                labels = labels.to(device).unsqueeze(1)
                 outputs = model(images)
                 loss = criterion(outputs, labels)
                 val_loss += loss.item() * images.size(0)
                 
-                # Accuracy (Exact Match for simplicity in logging, though strict)
+                # Accuracy
                 preds = (torch.sigmoid(outputs) > 0.5).float()
-                correct += (preds == labels).all(dim=1).sum().item()
+                correct += (preds == labels).sum().item()
                 total += labels.size(0)
         
         val_loss = val_loss / len(val_dataset)
@@ -163,56 +166,43 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
 def generate_report(model, val_loader, device, logger):
     model.eval()
     
-    # Store results: key = tuple(target), value = {'total': 0, 'correct': 0}
-    # Configs: (1,1,1), (1,1,0), etc.
-    stats = {}
+    # Binary Confusion Matrix
+    # TP: Pred=1, Act=1
+    # TN: Pred=0, Act=0
+    # FP: Pred=1, Act=0
+    # FN: Pred=0, Act=1
+    tp, tn, fp, fn = 0, 0, 0, 0
     
-    # Initialize all 8 configs
-    import itertools
-    for config in itertools.product([0, 1], repeat=3):
-        # Convert to float tuple for matching tensor output
-        key = tuple(float(x) for x in config)
-        stats[key] = {'total': 0, 'correct': 0}
-        
     with torch.no_grad():
         for images, labels in val_loader:
             images = images.to(device)
-            labels = labels.to(device)
+            labels = labels.to(device).unsqueeze(1)
             
             outputs = model(images)
             preds = (torch.sigmoid(outputs) > 0.5).float()
             
-            for i in range(len(labels)):
-                target = tuple(labels[i].tolist())
-                pred = tuple(preds[i].tolist())
-                
-                # Ensure key exists (it should)
-                if target not in stats:
-                    stats[target] = {'total': 0, 'correct': 0}
-                    
-                stats[target]['total'] += 1
-                if target == pred:
-                    stats[target]['correct'] += 1
+            tp += ((preds == 1) & (labels == 1)).sum().item()
+            tn += ((preds == 0) & (labels == 0)).sum().item()
+            fp += ((preds == 1) & (labels == 0)).sum().item()
+            fn += ((preds == 0) & (labels == 1)).sum().item()
                     
     # Print Report
     logger.info("\n" + "="*40)
-    logger.info("CONFUSION MATRIX (Config | Total | Correct | Acc)")
+    logger.info("BINARY CONFUSION MATRIX (Column Level)")
     logger.info("="*40)
+    logger.info(f"True Positives (Ad correctly ID'd): {int(tp)}")
+    logger.info(f"True Negatives (Text correctly ID'd): {int(tn)}")
+    logger.info(f"False Positives (Text mistaken for Ad): {int(fp)}")
+    logger.info(f"False Negatives (Ad mistaken for Text): {int(fn)}")
     
-    # Sort keys for consistent output (reverse to match user example 1 1 1 first)
-    sorted_keys = sorted(stats.keys(), reverse=True)
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0
+    f1 = 2 * (precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
     
-    for key in sorted_keys:
-        data = stats[key]
-        total = data['total']
-        correct = data['correct']
-        acc = (correct / total * 100) if total > 0 else 0.0
-        
-        # Format key: 1.0 1.0 1.0 -> 1 1 1
-        key_str = " ".join(str(int(k)) for k in key)
-        
-        logger.info(f"{key_str} {total} {correct} {acc:.0f}%")
-        
+    logger.info("-" * 20)
+    logger.info(f"Precision: {precision:.2%}")
+    logger.info(f"Recall:    {recall:.2%}")
+    logger.info(f"F1 Score:  {f1:.2f}")
     logger.info("="*40 + "\n")
 
 if __name__ == "__main__":

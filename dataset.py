@@ -99,30 +99,49 @@ class MagazineDataset(Dataset):
             for i in range(1, 4):
                 if label_dict.get(f"col{i}Ad", False):
                     target[i-1] = 1.0
-                # We assume if not Ad, it's Text (0.0), unless explicitly marked otherwise?
-                # The user said "Each column is either an ad or text".
-                # So 0 = Text, 1 = Ad.
+                # We assume if not Ad, it's Text (0.0)
                 
-        return torch.FloatTensor(target)
+        return target
 
     def __len__(self):
-        return len(self.samples)
+        # 3 columns per page sample
+        return len(self.samples) * 3
 
     def __getitem__(self, idx):
-        sample = self.samples[idx]
+        # Map linear index to (sample_idx, col_idx)
+        sample_idx = idx // 3
+        col_idx = idx % 3
+        
+        sample = self.samples[sample_idx]
         
         # Open PDF and render page
-        # We open/close per item to be safe with multiprocessing, though less efficient
         doc = fitz.open(sample["pdf_path"])
         page = doc.load_page(sample["page_num"])
         
         # Render to image (RGB)
-        pix = page.get_pixmap(matrix=fitz.Matrix(1.0, 1.0))
+        # Use higher resolution to ensure column crops are high quality
+        pix = page.get_pixmap(matrix=fitz.Matrix(2.0, 2.0))
         img_data = pix.tobytes("png")
         img = Image.open(io.BytesIO(img_data)).convert("RGB")
         doc.close()
         
-        if self.transform:
-            img = self.transform(img)
+        # Crop the specific column
+        width, height = img.size
+        col_width = width // 3
+        
+        left = col_idx * col_width
+        right = left + col_width
+        # Ensure the last column goes to the edge
+        if col_idx == 2:
+            right = width
             
-        return img, sample["labels"]
+        col_img = img.crop((left, 0, right, height))
+        
+        if self.transform:
+            col_img = self.transform(col_img)
+            
+        # Get the label for this specific column
+        # sample["labels"] is [c1, c2, c3]
+        label = sample["labels"][col_idx]
+            
+        return col_img, torch.tensor(label, dtype=torch.float)
