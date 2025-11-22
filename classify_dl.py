@@ -37,8 +37,8 @@ def draw_labels_on_pdf(doc, page_num, pred_labels, actual_labels=None):
     y_pos = 20
     
     # Helper to draw text
-    def draw_text(text, x, y, color, size=fontsize):
-        page.insert_text((x, y), text, color=color, fontsize=size)
+    def draw_text(text, x, y, color, fontsize=fontsize):
+        page.insert_text((x, y), text, color=color, fontsize=fontsize)
 
     # Global Labels
     # Predict
@@ -75,7 +75,10 @@ def draw_labels_on_pdf(doc, page_num, pred_labels, actual_labels=None):
         
         # Actual
         if actual_labels:
-            is_ad_act = actual_labels.get(f"col{i}Ad", False)
+            # If it's a full page ad, all columns are ads
+            is_full_ad_act = actual_labels.get("isFullPageAd", False)
+            is_ad_act = actual_labels.get(f"col{i}Ad", False) or is_full_ad_act
+            
             a_txt = "AD" if is_ad_act else "TEXT"
             
             # Highlight mismatch
