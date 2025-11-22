@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# OS
+.DS_Store
+
+# Project Specific
+training_data/
+*.pdf
+*.joblib
+*.pth
+*.log
+output_*.json
+annotated_*.pdf

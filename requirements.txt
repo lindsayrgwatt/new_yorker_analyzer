@@ -1,0 +1,11 @@
+pymupdf
+ollama
+Pillow
+tqdm
+scikit-learn
+numpy
+opencv-python-headless
+joblib
+pytesseract
+torch
+torchvision
