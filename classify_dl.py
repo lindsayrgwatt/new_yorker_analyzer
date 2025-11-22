@@ -25,49 +25,69 @@ def get_page_image(page):
     img = Image.open(io.BytesIO(img_data)).convert("RGB")
     return img
 
-def draw_labels_on_pdf(doc, page_num, labels):
+def draw_labels_on_pdf(doc, page_num, pred_labels, actual_labels=None):
     page = doc[page_num]
     
-    # Define label positions (approximate for visualization)
-    # Global labels at top
-    # Column labels at respective columns
+    # Colors
+    color_pred = (0, 0, 1) # Blue
+    color_actual = (0, 0.5, 0) # Green
+    color_mismatch = (1, 0, 0) # Red
     
-    red = (1, 0, 0)
-    blue = (0, 0, 1)
-    fontsize = 12
-    
+    fontsize = 10
     y_pos = 20
     
-    if labels["isFullPageAd"]:
-        page.insert_text((20, y_pos), "FULL PAGE AD", color=red, fontsize=fontsize*2)
-        y_pos += 30
-    if labels["isFullPageText"]:
-        page.insert_text((20, y_pos), "FULL PAGE TEXT", color=blue, fontsize=fontsize*2)
-        y_pos += 30
+    # Helper to draw text
+    def draw_text(text, x, y, color, size=fontsize):
+        page.insert_text((x, y), text, color=color, fontsize=size)
+
+    # Global Labels
+    # Predict
+    pred_text = []
+    if pred_labels["isFullPageAd"]: pred_text.append("FULL PAGE AD")
+    if pred_labels["isFullPageText"]: pred_text.append("FULL PAGE TEXT")
+    if pred_text:
+        draw_text(f"PRED: {', '.join(pred_text)}", 20, y_pos, color_pred, fontsize=12)
+        y_pos += 15
         
+    # Actual
+    if actual_labels:
+        act_text = []
+        if actual_labels.get("isFullPageAd"): act_text.append("FULL PAGE AD")
+        if actual_labels.get("isFullPageText"): act_text.append("FULL PAGE TEXT")
+        if act_text:
+            draw_text(f"ACTUAL: {', '.join(act_text)}", 20, y_pos, color_actual, fontsize=12)
+        y_pos += 25
+    else:
+        y_pos += 10
+
     # Columns
     width = page.rect.width
     col_w = width / 3
     
-    if labels["col1Ad"]:
-        page.draw_rect(fitz.Rect(0, 0, col_w, page.rect.height), color=red, width=2, fill_opacity=0.1)
-        page.insert_text((10, y_pos), "AD", color=red, fontsize=fontsize)
-    if labels["col1Text"]:
-        page.insert_text((10, y_pos+15), "TEXT", color=blue, fontsize=fontsize)
+    for i in range(1, 4):
+        x_base = (i-1) * col_w + 5
+        y_col = y_pos
         
-    if labels["col2Ad"]:
-        page.draw_rect(fitz.Rect(col_w, 0, col_w*2, page.rect.height), color=red, width=2, fill_opacity=0.1)
-        page.insert_text((col_w+10, y_pos), "AD", color=red, fontsize=fontsize)
-    if labels["col2Text"]:
-        page.insert_text((col_w+10, y_pos+15), "TEXT", color=blue, fontsize=fontsize)
+        # Pred
+        is_ad_pred = pred_labels[f"col{i}Ad"]
+        p_txt = "AD" if is_ad_pred else "TEXT"
+        draw_text(f"P: {p_txt}", x_base, y_col, color_pred)
+        
+        # Actual
+        if actual_labels:
+            is_ad_act = actual_labels.get(f"col{i}Ad", False)
+            a_txt = "AD" if is_ad_act else "TEXT"
+            
+            # Highlight mismatch
+            col = color_actual if is_ad_pred == is_ad_act else color_mismatch
+            draw_text(f"A: {a_txt}", x_base, y_col + 12, col)
+            
+            # Draw box if Ad (Predicted)
+            if is_ad_pred:
+                 page.draw_rect(fitz.Rect((i-1)*col_w, 0, i*col_w, page.rect.height), color=color_pred, width=1, fill_opacity=0.05)
 
-    if labels["col3Ad"]:
-        page.draw_rect(fitz.Rect(col_w*2, 0, width, page.rect.height), color=red, width=2, fill_opacity=0.1)
-        page.insert_text((col_w*2+10, y_pos), "AD", color=red, fontsize=fontsize)
-    if labels["col3Text"]:
-        page.insert_text((col_w*2+10, y_pos+15), "TEXT", color=blue, fontsize=fontsize)
 
-def classify_pdf(pdf_path, model_path, output_json, output_pdf):
+def classify_pdf(pdf_path, model_path, output_json, output_pdf, labels_path=None):
     # Device
     if torch.backends.mps.is_available():
         device = torch.device("mps")
@@ -80,6 +100,13 @@ def classify_pdf(pdf_path, model_path, output_json, output_pdf):
     
     # Load Model
     model = load_model(model_path, device)
+    
+    # Load Actual Labels if provided
+    actual_data = {}
+    if labels_path and os.path.exists(labels_path):
+        with open(labels_path, 'r') as f:
+            actual_data = json.load(f)
+        print(f"Loaded actual labels from {labels_path}")
     
     # Transform
     # Resize to (Height, Width) = (512, 352)
@@ -131,8 +158,11 @@ def classify_pdf(pdf_path, model_path, output_json, output_pdf):
         # Use 1-based indexing for output to match training data format
         results[str(page_num + 1)] = label_dict
         
+        # Get actual labels for this page (JSON is 1-based)
+        page_actual = actual_data.get(str(page_num + 1))
+        
         # Annotate
-        draw_labels_on_pdf(doc, page_num, label_dict)
+        draw_labels_on_pdf(doc, page_num, label_dict, page_actual)
         
         # Incremental save every 10 pages to be safe
         if page_num % 10 == 0:
@@ -154,6 +184,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", default="resnet_model.pth")
     parser.add_argument("--output_json", default="output_labels.json")
     parser.add_argument("--output_pdf", default="annotated_output.pdf")
+    parser.add_argument("--labels", help="Path to ground truth JSON labels")
     args = parser.parse_args()
     
-    classify_pdf(args.pdf, args.model, args.output_json, args.output_pdf)
+    classify_pdf(args.pdf, args.model, args.output_json, args.output_pdf, args.labels)

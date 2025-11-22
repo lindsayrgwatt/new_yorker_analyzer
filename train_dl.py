@@ -154,6 +154,66 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
             logger.info(f"Saved best model to {output_model}")
 
     logger.info("Training complete.")
+    
+    # Generate Final Report
+    logger.info("Generating Final Classification Report...")
+    model.load_state_dict(torch.load(output_model, map_location=device))
+    generate_report(model, val_loader, device, logger)
+
+def generate_report(model, val_loader, device, logger):
+    model.eval()
+    
+    # Store results: key = tuple(target), value = {'total': 0, 'correct': 0}
+    # Configs: (1,1,1), (1,1,0), etc.
+    stats = {}
+    
+    # Initialize all 8 configs
+    import itertools
+    for config in itertools.product([0, 1], repeat=3):
+        # Convert to float tuple for matching tensor output
+        key = tuple(float(x) for x in config)
+        stats[key] = {'total': 0, 'correct': 0}
+        
+    with torch.no_grad():
+        for images, labels in val_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+            
+            outputs = model(images)
+            preds = (torch.sigmoid(outputs) > 0.5).float()
+            
+            for i in range(len(labels)):
+                target = tuple(labels[i].tolist())
+                pred = tuple(preds[i].tolist())
+                
+                # Ensure key exists (it should)
+                if target not in stats:
+                    stats[target] = {'total': 0, 'correct': 0}
+                    
+                stats[target]['total'] += 1
+                if target == pred:
+                    stats[target]['correct'] += 1
+                    
+    # Print Report
+    logger.info("\n" + "="*40)
+    logger.info("CONFUSION MATRIX (Config | Total | Correct | Acc)")
+    logger.info("="*40)
+    
+    # Sort keys for consistent output (reverse to match user example 1 1 1 first)
+    sorted_keys = sorted(stats.keys(), reverse=True)
+    
+    for key in sorted_keys:
+        data = stats[key]
+        total = data['total']
+        correct = data['correct']
+        acc = (correct / total * 100) if total > 0 else 0.0
+        
+        # Format key: 1.0 1.0 1.0 -> 1 1 1
+        key_str = " ".join(str(int(k)) for k in key)
+        
+        logger.info(f"{key_str} {total} {correct} {acc:.0f}%")
+        
+    logger.info("="*40 + "\n")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
