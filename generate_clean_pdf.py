@@ -48,13 +48,16 @@ def get_column_boundaries(image, num_columns=3):
     Robust to skew.
     """
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    # High threshold to catch faint text
-    ret, thresh = cv2.threshold(gray, 230, 255, cv2.THRESH_BINARY_INV)
+    # Adaptive Thresholding to handle shadows/gradients (e.g. in the gutter)
+    # Block size 21, C=10 are typical starting points for text
+    thresh = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                   cv2.THRESH_BINARY_INV, 21, 10)
     
     # Dilate vertically to merge text lines into blocks
     # Kernel: narrow width (to keep columns separate), tall height (to merge lines)
     h, w = image.shape[:2]
-    kernel_width = max(3, int(w * 0.005)) # e.g. 3-5 pixels
+    # Reduce width to 2 to prevent merging close columns
+    kernel_width = 2 
     kernel_height = max(10, int(h * 0.02)) # e.g. 20-30 pixels
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_width, kernel_height))
     dilated = cv2.dilate(thresh, kernel, iterations=2)
