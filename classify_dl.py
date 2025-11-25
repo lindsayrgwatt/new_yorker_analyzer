@@ -19,7 +19,75 @@ def load_model(model_path, device):
     model.eval()
     return model
 
-# ... (keep get_page_image and draw_labels_on_pdf as is) ...
+def get_page_image(page):
+    pix = page.get_pixmap(matrix=fitz.Matrix(1.0, 1.0))
+    img_data = pix.tobytes("png")
+    img = Image.open(io.BytesIO(img_data)).convert("RGB")
+    return img
+
+def draw_labels_on_pdf(doc, page_num, pred_labels, actual_labels=None):
+    page = doc[page_num]
+    
+    # Colors
+    color_pred = (0, 0, 1) # Blue
+    color_actual = (0, 0.5, 0) # Green
+    color_mismatch = (1, 0, 0) # Red
+    
+    fontsize = 10
+    y_pos = 20
+    
+    # Helper to draw text
+    def draw_text(text, x, y, color, fontsize=fontsize):
+        page.insert_text((x, y), text, color=color, fontsize=fontsize)
+
+    # Global Labels
+    # Predict
+    pred_text = []
+    if pred_labels["isFullPageAd"]: pred_text.append("FULL PAGE AD")
+    if pred_labels["isFullPageText"]: pred_text.append("FULL PAGE TEXT")
+    if pred_text:
+        draw_text(f"PRED: {', '.join(pred_text)}", 20, y_pos, color_pred, fontsize=12)
+        y_pos += 15
+        
+    # Actual
+    if actual_labels:
+        act_text = []
+        if actual_labels.get("isFullPageAd"): act_text.append("FULL PAGE AD")
+        if actual_labels.get("isFullPageText"): act_text.append("FULL PAGE TEXT")
+        if act_text:
+            draw_text(f"ACTUAL: {', '.join(act_text)}", 20, y_pos, color_actual, fontsize=12)
+        y_pos += 25
+    else:
+        y_pos += 10
+
+    # Columns
+    width = page.rect.width
+    col_w = width / 3
+    
+    for i in range(1, 4):
+        x_base = (i-1) * col_w + 5
+        y_col = y_pos
+        
+        # Pred
+        is_ad_pred = pred_labels[f"col{i}Ad"]
+        p_txt = "AD" if is_ad_pred else "TEXT"
+        draw_text(f"P: {p_txt}", x_base, y_col, color_pred)
+        
+        # Actual
+        if actual_labels:
+            # If it's a full page ad, all columns are ads
+            is_full_ad_act = actual_labels.get("isFullPageAd", False)
+            is_ad_act = actual_labels.get(f"col{i}Ad", False) or is_full_ad_act
+            
+            a_txt = "AD" if is_ad_act else "TEXT"
+            
+            # Highlight mismatch
+            col = color_actual if is_ad_pred == is_ad_act else color_mismatch
+            draw_text(f"A: {a_txt}", x_base, y_col + 12, col)
+            
+            # Draw box if Ad (Predicted)
+            if is_ad_pred:
+                 page.draw_rect(fitz.Rect((i-1)*col_w, 0, i*col_w, page.rect.height), color=color_pred, width=1, fill_opacity=0.05)
 
 def classify_pdf(pdf_path, model_path, output_json, output_pdf, labels_path=None):
     # Device
@@ -116,10 +184,22 @@ def classify_pdf(pdf_path, model_path, output_json, output_pdf, labels_path=None
         
         # Incremental save every 10 pages to be safe
         if page_num % 10 == 0:
-             doc.save(doc.name, incremental=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+             try:
+                 doc.save(doc.name, incremental=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+             except Exception:
+                 pass # Skip intermediate save if it fails
              
     # Final save
-    doc.save(doc.name, incremental=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+    try:
+        doc.save(doc.name, incremental=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+    except Exception:
+        # Fallback to full save via temp file
+        temp_name = output_pdf + ".tmp"
+        doc.save(temp_name)
+        doc.close()
+        shutil.move(temp_name, output_pdf)
+        return
+        
     doc.close()
     
     # Save JSON

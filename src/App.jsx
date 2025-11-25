@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Upload, Download, FileText } from 'lucide-react';
 import PDFViewer from './components/PDFViewer';
 import LabelForm from './components/LabelForm';
+import VerifyLabels from './components/VerifyLabels';
 import './index.css';
 
 function App() {
@@ -93,6 +94,10 @@ function App() {
     }, 100);
   };
 
+  const [activeTab, setActiveTab] = useState('label');
+
+  // ... (keep existing handlers)
+
   return (
     <div className="app-container">
       <header>
@@ -100,60 +105,82 @@ function App() {
           <FileText size={24} color="var(--primary-color)" />
           <h1>PDF Labeler</h1>
         </div>
-        {Object.keys(labels).length > 0 && (
-          <button className="btn btn-primary" onClick={handleExport}>
+
+        <div style={{ display: 'flex', gap: '10px', marginLeft: '40px' }}>
+          <button
+            className={`btn ${activeTab === 'label' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('label')}
+          >
+            Label Data
+          </button>
+          <button
+            className={`btn ${activeTab === 'verify' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('verify')}
+          >
+            Verify Labels
+          </button>
+        </div>
+
+        {activeTab === 'label' && Object.keys(labels).length > 0 && (
+          <button className="btn btn-primary" onClick={handleExport} style={{ marginLeft: 'auto' }}>
             <Download size={16} /> Export JSON
           </button>
         )}
       </header>
 
-      <main className="main-content">
-        <div className="pdf-section">
-          {file ? (
-            <PDFViewer
-              file={file}
-              pageNumber={pageNumber}
-              onDocumentLoadSuccess={onDocumentLoadSuccess}
-              onPageChange={handlePageChange}
-            />
-          ) : (
-            <div style={{ textAlign: 'center', color: 'var(--secondary-color)', marginTop: '100px' }}>
-              <Upload size={48} style={{ marginBottom: '20px', opacity: 0.5 }} />
-              <h2>Upload a PDF to start labeling</h2>
-              <p>Select a file from the controls on the right</p>
-            </div>
-          )}
-        </div>
-
-        <div className="controls-section">
-          <div className="file-input-wrapper">
-            <label className="file-input-label">Load PDF Document</label>
-            <input
-              type="file"
-              accept=".pdf"
-              onChange={onFileChange}
-              style={{ width: '100%' }}
-            />
-          </div>
-
-          {file && (
-            <>
-              <LabelForm
-                pageNumber={pageNumber}
-                initialData={labels[pageNumber]}
-                onSave={handleSaveLabel}
-                onSkip={handleSkip}
-              />
-
-              <div style={{ marginTop: 'auto' }}>
-                <div className="section-title">Current Page Data</div>
-                <div className="json-preview">
-                  {labels[pageNumber] ? JSON.stringify(labels[pageNumber], null, 2) : '(No data saved for this page)'}
+      <main className="main-content" style={{ padding: 0, overflow: 'hidden' }}>
+        {activeTab === 'label' ? (
+          <div style={{ display: 'flex', height: '100%', padding: '20px', gap: '20px' }}>
+            <div className="pdf-section">
+              {file ? (
+                <PDFViewer
+                  file={file}
+                  pageNumber={pageNumber}
+                  onDocumentLoadSuccess={onDocumentLoadSuccess}
+                  onPageChange={handlePageChange}
+                />
+              ) : (
+                <div style={{ textAlign: 'center', color: 'var(--secondary-color)', marginTop: '100px' }}>
+                  <Upload size={48} style={{ marginBottom: '20px', opacity: 0.5 }} />
+                  <h2>Upload a PDF to start labeling</h2>
+                  <p>Select a file from the controls on the right</p>
                 </div>
+              )}
+            </div>
+
+            <div className="controls-section">
+              <div className="file-input-wrapper">
+                <label className="file-input-label">Load PDF Document</label>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={onFileChange}
+                  style={{ width: '100%' }}
+                />
               </div>
-            </>
-          )}
-        </div>
+
+              {file && (
+                <>
+                  <LabelForm
+                    pageNumber={pageNumber}
+                    initialData={labels[pageNumber]}
+                    onSave={handleSaveLabel}
+                    onSkip={handleSkip}
+                  />
+
+                  <div style={{ marginTop: 'auto' }}>
+                    <div className="section-title">Current Page Data</div>
+                    <div className="json-preview">
+                      {labels[pageNumber] ? JSON.stringify(labels[pageNumber], null, 2) : '(No data saved for this page)'}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <VerifyLabels />
+        )}
       </main>
     </div>
   );

@@ -58,110 +58,189 @@ def train_model(data_dir, output_model, num_epochs=10, batch_size=16):
     # Dataset
     logger.info(f"Loading dataset from {data_dir}...")
     
+    # K-Fold Cross Validation
+    from sklearn.model_selection import KFold
+    import numpy as np
+    from classify_dl import classify_pdf # Import for validation PDF generation
+    
     # Find all PDF files
-    all_pdf_files = glob.glob(os.path.join(data_dir, "training_data_*.pdf"))
-    if not all_pdf_files:
+    all_pdf_files = np.array(sorted(glob.glob(os.path.join(data_dir, "training_data_*.pdf"))))
+    if len(all_pdf_files) == 0:
         logger.error("No data found. Check your directory.")
         return
         
-    # Split by FILE, not by page. This prevents data leakage (pages from same doc in both sets)
-    # and allows us to apply different transforms.
-    train_files, val_files = train_test_split(all_pdf_files, test_size=0.2, random_state=42)
+    k_folds = 5
+    kf = KFold(n_splits=k_folds, shuffle=True, random_state=42)
     
-    logger.info(f"Training files: {len(train_files)}")
-    logger.info(f"Validation files: {len(val_files)}")
+    best_overall_acc = 0.0
+    best_fold_idx = -1
+    
+    # Store validation files for the best fold to generate PDF later
+    best_val_files = []
 
-    # Create separate datasets
-    train_dataset = MagazineDataset(data_dir, pdf_files=train_files, transform=train_transform)
-    val_dataset = MagazineDataset(data_dir, pdf_files=val_files, transform=val_transform)
-    
-    logger.info(f"Training samples (columns): {len(train_dataset)}")
-    logger.info(f"Validation samples (columns): {len(val_dataset)}")
-
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
-
-    # Model
-    logger.info("Initializing ResNet18...")
-    model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-    
-    # Freeze early layers, unfreeze later ones for fine-tuning
-    for name, param in model.named_parameters():
-        if "layer4" in name or "fc" in name:
-            param.requires_grad = True
-        else:
-            param.requires_grad = False
-    
-    # Modify final layer for 1 class (Binary: Ad vs Text)
-    num_ftrs = model.fc.in_features
-    model.fc = nn.Linear(num_ftrs, 1)
-    
-    model = model.to(device)
-
-    # Loss and Optimizer
-    criterion = nn.BCEWithLogitsLoss()
-    # Optimize all trainable parameters (layer4 + fc)
-    # Use a lower learning rate for fine-tuning
-    optimizer = optim.Adam(filter(lambda p: p.requires_grad, model.parameters()), lr=0.0001)
-
-    # Training Loop
-    best_val_loss = float('inf')
-    
-    for epoch in range(num_epochs):
-        model.train()
-        running_loss = 0.0
+    for fold, (train_idx, val_idx) in enumerate(kf.split(all_pdf_files)):
+        logger.info(f"\n{'='*20} Fold {fold+1}/{k_folds} {'='*20}")
         
-        pbar = tqdm(train_loader, desc=f"Epoch {epoch+1}/{num_epochs}")
-        for images, labels in pbar:
-            images = images.to(device)
-            labels = labels.to(device).unsqueeze(1) # Match shape [B, 1]
-            
-            optimizer.zero_grad()
-            outputs = model(images)
-            loss = criterion(outputs, labels)
-            loss.backward()
-            optimizer.step()
-            
-            running_loss += loss.item() * images.size(0)
-            pbar.set_postfix({'loss': loss.item()})
-            
-        epoch_loss = running_loss / len(train_dataset)
+        train_files = all_pdf_files[train_idx]
+        val_files = all_pdf_files[val_idx]
         
-        # Validation
-        model.eval()
-        val_loss = 0.0
-        correct = 0
-        total = 0
+        logger.info(f"Training files: {len(train_files)}")
+        logger.info(f"Validation files: {len(val_files)}")
+
+        # Create separate datasets
+        train_dataset = MagazineDataset(data_dir, pdf_files=train_files, transform=train_transform)
+        val_dataset = MagazineDataset(data_dir, pdf_files=val_files, transform=val_transform)
         
-        with torch.no_grad():
-            for images, labels in val_loader:
+        logger.info(f"Training samples (columns): {len(train_dataset)}")
+        logger.info(f"Validation samples (columns): {len(val_dataset)}")
+
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
+        val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+
+        # Model (Reset for each fold)
+        logger.info("Initializing ResNet18...")
+        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
+        
+        # Freeze early layers, unfreeze later ones for fine-tuning
+        for name, param in model.named_parameters():
+            if "layer4" in name or "fc" in name:
+                param.requires_grad = True
+            else:
+                param.requires_grad = False
+        
+        # Modify final layer for 1 class (Binary: Ad vs Text)
+        num_ftrs = model.fc.in_features
+        model.fc = nn.Linear(num_ftrs, 1)
+        
+        model = model.to(device)
+
+        # Loss and Optimizer
+        criterion = nn.BCEWithLogitsLoss()
+        optimizer = optim.Adam(filter(lambda p: p.requires_grad, model.parameters()), lr=0.0001)
+
+        # Training Loop with Early Stopping
+        best_val_loss = float('inf')
+        patience = 5
+        patience_counter = 0
+        
+        # Temp model path for this fold
+        fold_model_path = f"resnet_fold_{fold+1}.pth"
+        
+        for epoch in range(num_epochs):
+            model.train()
+            running_loss = 0.0
+            
+            pbar = tqdm(train_loader, desc=f"Fold {fold+1} Epoch {epoch+1}/{num_epochs}")
+            for images, labels in pbar:
                 images = images.to(device)
-                labels = labels.to(device).unsqueeze(1)
+                labels = labels.to(device).unsqueeze(1) # Match shape [B, 1]
+                
+                optimizer.zero_grad()
                 outputs = model(images)
                 loss = criterion(outputs, labels)
-                val_loss += loss.item() * images.size(0)
+                loss.backward()
+                optimizer.step()
                 
-                # Accuracy
-                preds = (torch.sigmoid(outputs) > 0.5).float()
-                correct += (preds == labels).sum().item()
-                total += labels.size(0)
-        
-        val_loss = val_loss / len(val_dataset)
-        val_acc = correct / total
-        
-        logger.info(f"Epoch {epoch+1} Loss: {epoch_loss:.4f} Val Loss: {val_loss:.4f} Val Acc: {val_acc:.2%}")
-        
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
-            torch.save(model.state_dict(), output_model)
-            logger.info(f"Saved best model to {output_model}")
+                running_loss += loss.item() * images.size(0)
+                pbar.set_postfix({'loss': loss.item()})
+                
+            epoch_loss = running_loss / len(train_dataset)
+            
+            # Validation
+            model.eval()
+            val_loss = 0.0
+            correct = 0
+            total = 0
+            
+            with torch.no_grad():
+                for images, labels in val_loader:
+                    images = images.to(device)
+                    labels = labels.to(device).unsqueeze(1)
+                    outputs = model(images)
+                    loss = criterion(outputs, labels)
+                    val_loss += loss.item() * images.size(0)
+                    
+                    # Accuracy
+                    preds = (torch.sigmoid(outputs) > 0.5).float()
+                    correct += (preds == labels).sum().item()
+                    total += labels.size(0)
+            
+            val_loss = val_loss / len(val_dataset)
+            val_acc = correct / total
+            
+            logger.info(f"Fold {fold+1} Epoch {epoch+1} Loss: {epoch_loss:.4f} Val Loss: {val_loss:.4f} Val Acc: {val_acc:.2%}")
+            
+            # Early Stopping Check
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
+                patience_counter = 0
+                torch.save(model.state_dict(), fold_model_path)
+                logger.info(f"Saved best model for fold {fold+1}")
+                
+                # Check if this is the best overall model
+                if val_acc > best_overall_acc:
+                    best_overall_acc = val_acc
+                    best_fold_idx = fold
+                    best_val_files = val_files
+                    # Save as the main output model
+                    torch.save(model.state_dict(), output_model)
+                    logger.info(f"New overall best model! Saved to {output_model}")
+            else:
+                patience_counter += 1
+                logger.info(f"No improvement. Patience {patience_counter}/{patience}")
+                
+            if patience_counter >= patience:
+                logger.info(f"Early stopping triggered for Fold {fold+1}")
+                break
 
     logger.info("Training complete.")
+    logger.info(f"Best Fold: {best_fold_idx+1} with Acc: {best_overall_acc:.2%}")
     
-    # Generate Final Report
+    # Generate Final Report using the best model
     logger.info("Generating Final Classification Report...")
+    
+    # Re-create dataset/loader for the best validation set to print stats
+    best_val_dataset = MagazineDataset(data_dir, pdf_files=best_val_files, transform=val_transform)
+    best_val_loader = DataLoader(best_val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+    
     model.load_state_dict(torch.load(output_model, map_location=device))
-    generate_report(model, val_loader, device, logger)
+    generate_report(model, best_val_loader, device, logger)
+    
+    # Generate Validation PDF
+    logger.info("Generating Validation PDF (validation_output.pdf)...")
+    import fitz
+    
+    merged_doc = fitz.open()
+    
+    for val_pdf in best_val_files:
+        # Infer and annotate
+        # We need the corresponding label file
+        basename = os.path.basename(val_pdf)
+        # Extract ID: training_data_10.pdf -> 10
+        import re
+        match = re.search(r"training_data_(\d+)\.pdf", basename)
+        if match:
+            file_id = match.group(1)
+            label_path = os.path.join(data_dir, f"training_{file_id}_labels.json")
+            
+            temp_pdf = f"temp_val_{file_id}.pdf"
+            temp_json = f"temp_val_{file_id}.json"
+            
+            # Run inference
+            classify_pdf(val_pdf, output_model, temp_json, temp_pdf, label_path)
+            
+            # Merge into main doc
+            temp_doc = fitz.open(temp_pdf)
+            merged_doc.insert_pdf(temp_doc)
+            temp_doc.close()
+            
+            # Cleanup
+            if os.path.exists(temp_pdf): os.remove(temp_pdf)
+            if os.path.exists(temp_json): os.remove(temp_json)
+            
+    merged_doc.save("validation_output.pdf")
+    merged_doc.close()
+    logger.info("Validation PDF saved to validation_output.pdf")
 
 def generate_report(model, val_loader, device, logger):
     model.eval()
@@ -209,7 +288,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data_dir", default="training_data")
     parser.add_argument("--output", default="resnet_model.pth")
-    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--epochs", type=int, default=50) # Default to 50 for early stopping room
     args = parser.parse_args()
     
     train_model(args.data_dir, args.output, args.epochs)
