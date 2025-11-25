@@ -52,6 +52,13 @@ def get_column_boundaries(image, num_columns=3):
     # Block size 21, C=10 are typical starting points for text
     thresh = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
                                    cv2.THRESH_BINARY_INV, 21, 10)
+
+    # Mask the edges (gutter/margins) to remove shadow noise
+    # Set left and right 5% to black (background)
+    h, w = thresh.shape
+    mask_w = int(w * 0.05)
+    thresh[:, :mask_w] = 0
+    thresh[:, -mask_w:] = 0
     
     # Dilate vertically to merge text lines into blocks
     # Kernel: narrow width (to keep columns separate), tall height (to merge lines)
