@@ -1,16 +1,23 @@
-# React + Vite
+This directory contains four different apps:
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+1. A tool to label New Yorker PDFs as having ads or text in each column
+2. A neural network to predict, for each page in a New Yorker PDF, if the column is an ad or text
+3. A tool to verify and fix the labels predicted in step 2
+4. A tool to remove all the ads from a New Yorker PDF in a new, compact PDF
 
-Currently, two official plugins are available:
+To run command 1:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Ask Antigravity to run the node app in the browser and choose "Label data"
 
-## React Compiler
+To run command 2:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Place the New Yorker PDFs in the `inference` directory, and call `python run_inference.py`. A labeled json file will be created for each PDF in the `inference` directory.
 
-## Expanding the ESLint configuration
+To run command 3:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Ask Antigraviy to run the node app in the browser and choose "Verify labels"
+
+To run command 4:
+
+Run `python condense_articles.py` and every pdf/json pair in `inference` will be turned into a compressed article in `output`
+
