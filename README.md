@@ -1,6 +1,6 @@
 This directory contains four different apps:
 
-1. A tool to label New Yorker PDFs as having ads or text in each column
+1. A tool to label New Yorker PDFs as having ads or text in each column - get original New Yorker PDFs at their [archive](https://archives.newyorker.com/landing)
 2. A neural network to predict, for each page in a New Yorker PDF, if the column is an ad or text
 3. A tool to verify and fix the labels predicted in step 2
 4. A tool to remove all the ads from a New Yorker PDF in a new, compact PDF
