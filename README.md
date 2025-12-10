@@ -21,3 +21,32 @@ To run command 4:
 
 Run `python condense_articles.py` and every pdf/json pair in `inference` will be turned into a compressed article in `output`
 
+Note: need to create two directories:
+
+* `inference`
+* `training_data` - populate with original PDFs and JSON training labels
+
+Training labels will look like and are output of step 1 above:
+```
+{
+  "1": {
+    "isFullPageAd": false,
+    "isFullPageText": false,
+    "col1Ad": false,
+    "col2Ad": true,
+    "col3Ad": true,
+    "col1Text": true,
+    "col2Text": false,
+    "col3Text": false
+  },
+  "2": {
+    "isFullPageAd": false,
+    "isFullPageText": false,
+    "col1Ad": false,
+    "col2Ad": true,
+    "col3Ad": true,
+    "col1Text": true,
+    "col2Text": false,
+    "col3Text": false
+  },
+```

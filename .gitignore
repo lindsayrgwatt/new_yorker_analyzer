@@ -16,3 +16,12 @@ training_data/
 *.log
 output_*.json
 annotated_*.pdf
+inference/
+inference/
+make_1920s.py
+make_1960s.py
+make_1970s.py
+make_1980s.py
+make_1990s.py
+pdf_summary.csv
+summarize_pdfs.py
